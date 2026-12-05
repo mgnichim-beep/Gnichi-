@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Float Translator</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; background: #0a0a0f; color: #f1f5f9; overflow: hidden; }
+body.electron, body.pip-active { background: transparent; }
+#bg { position: fixed; inset: 0; background: radial-gradient(circle at 20% 20%, #1e293b 0%, transparent 55%), radial-gradient(circle at 80% 80%, #312e81 0%, transparent 55%); z-index: -1; }
+body.electron #bg, body.pip-active #bg { display: none; }
+
+/* ═══ الفقاعة العائمة ═══ */
+#bubble {
+  position: fixed; width: 58px; height: 58px; border-radius: 50%;
+  color: #fff; display: flex; align-items: center; justify-content: center;
+  cursor: grab; user-select: none; touch-action: none; z-index: 1000;
+  transition: opacity .4s, background .25s, box-shadow .25s;
+  background: linear-gradient(135deg, #6366f1, #2563eb);
+  box-shadow: 0 8px 24px rgba(37,99,235,0.5), 0 0 0 2px rgba(255,255,255,0.9);
+  font-size: 11px; font-weight: 700; text-shadow: 0 1px 2px rgba(0,0,0,0.35);
+}
+#bubble:active { cursor: grabbing; }
+#bubble.faded { opacity: 0.35; }
+#bubble.mode-copy { background: linear-gradient(135deg, #34d399, #059669); box-shadow: 0 8px 24px rgba(16,185,129,0.5), 0 0 0 2px rgba(255,255,255,0.9); }
+#bubble.hidden { display: none !important; }
+
+/* ═══ النافذة العائمة ═══ */
+#float-window {
+  position: fixed; width: min(92vw, 340px); min-width: 260px; max-width: 94vw;
+  min-height: 88px; max-height: 90vh;
+  background: rgba(10,10,15,0.94);
+  backdrop-filter: blur(28px) saturate(1.4);
+  -webkit-backdrop-filter: blur(28px) saturate(1.4);
+  border: 1px solid rgba(255,255,255,0.09); border-radius: 18px;
+  box-shadow: 0 20px 50px rgba(0,0,0,0.7);
+  display: none; flex-direction: column; z-index: 1000; overflow: hidden;
+  transition: opacity .25s, height .25s cubic-bezier(0.16,1,0.3,1), border-color .2s;
+}
+#float-window.show { display: flex; }
+body.pip-active #float-window {
+  position: relative !important; left: 0 !important; top: 0 !important;
+  width: 100% !important; height: 100% !important;
+  min-width: 0; max-width: none; max-height: none;
+  border-radius: 12px; box-shadow: none; display: flex !important;
+}
+#float-window.focused { border-color: rgba(96,165,250,0.55); box-shadow: 0 20px 50px rgba(0,0,0,0.7), 0 0 0 3px rgba(37,99,235,0.2); }
+#float-window.animating-height { transition: height .25s cubic-bezier(0.16,1,0.3,1), opacity .3s; }
+
+.win-header { height: 34px; display: flex; align-items: center; padding: 0 4px 0 12px; gap: 4px; cursor: grab; flex-shrink: 0; user-select: none; touch-action: none; }
+.win-header:active { cursor: grabbing; }
+.win-title { flex: 1; font-size: 12.5px; font-weight: 700; color: #cbd5e1; }
+.win-actions { display: flex; gap: 1px; }
+.win-btn { background: transparent; border: none; color: #94a3b8; width: 26px; height: 26px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 12px; font-family: inherit; transition: background .12s, color .12s; }
+.win-btn:hover { background: rgba(255,255,255,0.08); color: #f1f5f9; }
+.win-btn:active { background: rgba(255,255,255,0.12); }
+#btn-pip.active { background: rgba(16,185,129,0.35); color: #34d399; }
+body.electron #btn-pip { display: none !important; }
+
+.lang-row { display: flex; align-items: center; padding: 2px 6px 6px; gap: 2px; flex-shrink: 0; transition: max-height .2s, opacity .2s, padding .2s; max-height: 40px; overflow: hidden; }
+.lang-row.hidden { max-height: 0; opacity: 0; padding-top: 0; padding-bottom: 0; pointer-events: none; }
+.lang-mini { background: transparent; border: none; color: #f1f5f9; font-size: 11px; font-weight: 700; padding: 4px 6px; border-radius: 5px; cursor: pointer; font-family: inherit; max-width: 75px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lang-mini:hover { background: rgba(255,255,255,0.06); }
+.lang-mini::after { content: ' ▾'; opacity: 0.5; font-size: 8px; }
+.lang-arrow { color: #64748b; font-size: 10px; }
+.lang-swap, .lang-icon { background: transparent; border: none; color: #94a3b8; width: 24px; height: 24px; border-radius: 5px; cursor: pointer; font-size: 11px; font-family: inherit; }
+.lang-swap:hover, .lang-icon:hover { background: rgba(255,255,255,0.06); color: #f1f5f9; }
+.spacer { flex: 1; }
+
+.input-wrapper { position: relative; padding: 6px 12px 28px 12px; border-bottom: 1px solid rgba(255,255,255,0.06); flex-shrink: 0; }
+#input { width: 100%; background: transparent; border: none; outline: none; color: #f1f5f9; font-size: 14px; line-height: 1.5; resize: none; font-family: inherit; min-height: 22px; max-height: 100px; overflow-y: auto; padding: 2px 0; direction: auto; }
+#input::placeholder { color: #64748b; }
+.input-actions { position: absolute; bottom: 4px; left: 8px; display: flex; gap: 1px; }
+.action-btn { background: transparent; border: none; color: #64748b; width: 22px; height: 22px; border-radius: 5px; cursor: pointer; font-size: 11px; display: flex; align-items: center; justify-content: center; font-family: inherit; transition: background .12s, color .12s; }
+.action-btn:hover { background: rgba(255,255,255,0.08); color: #f1f5f9; }
+.action-btn:active { background: rgba(255,255,255,0.12); }
+
+#output-wrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; background: rgba(0,0,0,0.22); border-bottom: 1px solid rgba(255,255,255,0.06); max-height: 0; opacity: 0; padding: 0 12px; transition: max-height .3s cubic-bezier(0.16,1,0.3,1), opacity .2s, padding .2s; }
+#output-wrap.visible { max-height: 60vh; opacity: 1; padding: 6px 12px 10px; }
+.output-header { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+.output-label { flex: 1; font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; }
+.output-actions { display: flex; gap: 4px; align-items: center; }
+
+/* ═══ زر النسخ الجديد الواضح ═══ */
+.output-copy-btn {
+  background: rgba(37, 99, 235, 0.2);
+  color: #60a5fa;
+  border: 1px solid rgba(37, 99, 235, 0.4);
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.2s;
+}
+.output-copy-btn:hover { background: #2563eb; color: #fff; }
+.output-copy-btn:active { transform: scale(0.92); }
+
+#output { font-size: 14px; line-height: 1.55; color: #f1f5f9; direction: auto; white-space: pre-wrap; word-break: break-word; user-select: text; }
+#output.error { color: #f87171; font-size: 13px; }
+#output.loading { color: #94a3b8; }
+
+.win-footer { display: flex; align-items: center; padding: 4px 6px; gap: 2px; flex-shrink: 0; height: 36px; }
+.footer-btn { background: transparent; border: none; color: #94a3b8; width: 28px; height: 28px; border-radius: 6px; cursor: pointer; font-size: 13px; font-family: inherit; display: flex; align-items: center; justify-content: center; transition: background .12s, color .12s; }
+.footer-btn:hover { background: rgba(255,255,255,0.08); color: #f1f5f9; }
+
+#restore-pill { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 10px 18px; background: linear-gradient(135deg, #6366f1, #2563eb); color: #fff; border: none; border-radius: 22px; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 8px 24px rgba(37,99,235,0.5); z-index: 999; font-family: inherit; display: flex; align-items: center; gap: 8px; }
+#restore-pill.hidden { display: none; }
+body.pip-active #restore-pill { display: none !important; }
+
+#toast { position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%) translateY(10px); background: rgba(30,30,40,0.96); color: #fff; padding: 10px 18px; border-radius: 20px; font-size: 13px; z-index: 3000; opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; box-shadow: 0 8px 24px rgba(0,0,0,0.4); max-width: 90vw; text-align: center; }
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+#toast.green { background: rgba(16,185,129,0.96); }
+#toast.red { background: rgba(220,38,38,0.96); }
+#toast.blue { background: rgba(37,99,235,0.96); }
+
+.modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: none; align-items: center; justify-content: center; z-index: 2000; padding: 20px; }
+.modal-overlay.show { display: flex; }
+.modal { background: rgba(20,20,28,0.98); border-radius: 14px; width: min(90vw, 360px); max-height: 75vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,0.7); }
+.modal-header { padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.modal-title { font-size: 14px; font-weight: 700; }
+.modal-close { background: transparent; border: none; color: #94a3b8; font-size: 20px; cursor: pointer; width: 28px; height: 28px; border-radius: 6px; }
+.modal-body { overflow-y: auto; padding: 4px 0; flex: 1; }
+.lang-item { padding: 10px 16px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.lang-item:hover { background: rgba(255,255,255,0.06); }
+.lang-item.active { color: #60a5fa; }
+.lang-item .check { width: 16px; }
+.history-item { padding: 10px 16px; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,0.04); }
+.history-item:hover { background: rgba(255,255,255,0.05); }
+.history-item .meta { font-size: 10px; color: #64748b; margin-bottom: 2px; }
+.history-item .src { font-size: 12px; color: #94a3b8; }
+.history-item .dst { font-size: 13px; color: #60a5fa; font-weight: 600; margin-top: 1px; }
+.history-empty { padding: 36px 16px; text-align: center; color: #64748b; font-size: 13px; }
+.modal-footer { padding: 10px 12px; display: flex; gap: 6px; border-top: 1px solid rgba(255,255,255,0.08); }
+.modal-btn { flex: 1; padding: 8px; border: none; border-radius: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer; font-family: inherit; background: #2563eb; color: #fff; }
+.modal-btn.danger { background: #dc2626; }
+.modal-btn.ghost { background: rgba(255,255,255,0.08); color: #f1f5f9; }
+
+@media (max-width: 480px) {
+  #float-window { width: 94vw; max-width: 94vw; }
+  #output-wrap.visible { max-height: 50vh; }
+}
+</style>
+</head>
+<body>
+
+<div id="bg"></div>
+
+<!-- الفقاعة العائمة -->
+<div id="bubble" title="اسحبني أو انقرني">
+  <span id="bubble-text">ترجمة</span>
+</div>
+
+<!-- النافذة العائمة -->
+<div id="float-window">
+  <div class="win-header" id="win-header">
+    <div class="win-title">🌐 المترجم</div>
+    <div class="win-actions">
+      <button class="win-btn" id="btn-pip" title="تثبيت فوق النوافذ (PiP)">📌</button>
+      <button class="win-btn" id="btn-toggle" title="تصغير/تكبير">⤢</button>
+      <button class="win-btn" id="btn-history" title="السجل">📜</button>
+      <button class="win-btn" id="btn-close" title="إغلاق">✕</button>
+    </div>
+  </div>
+
+  <div class="lang-row" id="lang-row">
+    <button class="lang-mini" id="src-lang">تلقائي</button>
+    <span class="lang-arrow">→</span>
+    <button class="lang-mini" id="dst-lang">العربية</button>
+    <button class="lang-swap" id="btn-swap" title="تبديل">🔄</button>
+    <div class="spacer"></div>
+    <button class="lang-icon" id="btn-speak" title="نطق">🔊</button>
+  </div>
+
+  <div class="input-wrapper">
+    <textarea id="input" placeholder="اكتب النص هنا…" rows="1" spellcheck="false"></textarea>
+    <div class="input-actions">
+      <button class="action-btn" id="btn-copy-input" title="نسخ النص">📋</button>
+      <button class="action-btn" id="btn-paste" title="لصق">📥</button>
+      <button class="action-btn" id="btn-clear" title="مسح">🗑</button>
+    </div>
+  </div>
+
+  <div id="output-wrap">
+    <div class="output-header">
+      <span class="output-label" id="output-label">الترجمة</span>
+      <div class="output-actions">
+        <!-- زر النسخ الواضح -->
+        <button class="output-copy-btn" id="btn-copy-output" title="نسخ الترجمة">📋 نسخ</button>
+        <button class="footer-btn" id="btn-expand-output" title="توسيع" style="width:22px; height:22px;">⤢</button>
+      </div>
+    </div>
+    <div id="output"></div>
+  </div>
+
+  <div class="win-footer">
+    <button class="footer-btn" id="btn-ocr" title="صورة">📷</button>
+    <div class="spacer"></div>
+  </div>
+</div>
+
+<button id="restore-pill" class="hidden">↻ إظهار المترجم</button>
+
+<!-- النوافذ المنبثقة -->
+<div class="modal-overlay" id="lang-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title" id="lang-modal-title">اختر اللغة</span>
+      <button class="modal-close" onclick="closeModal('lang-modal')">×</button>
+    </div>
+    <div class="modal-body" id="lang-list"></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="history-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <span class="modal-title">📜 السجل</span>
+      <button class="modal-close" onclick="closeModal('history-modal')">×</button>
+    </div>
+    <div class="modal-body" id="history-list"></div>
+    <div class="modal-footer">
+      <button class="modal-btn ghost" onclick="exportHistory()">📤 تصدير</button>
+      <button class="modal-btn danger" onclick="clearHistory()">🗑 مسح</button>
+      <button class="modal-btn" onclick="closeModal('history-modal')">إغلاق</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<input type="file" id="file-input" accept="image/*" hidden>
+
+<script>
+const isElectron = navigator.userAgent.includes('Electron');
+if (isElectron) document.body.classList.add('electron');
+
+const LANGUAGES = [
+  {code:'auto',name:'تلقائي 🌐'},{code:'ar',name:'العربية'},{code:'en',name:'English'},
+  {code:'fr',name:'Français'},{code:'es',name:'Español'},{code:'de',name:'Deutsch'},
+  {code:'it',name:'Italiano'},{code:'pt',name:'Português'},{code:'tr',name:'Türkçe'},
+  {code:'ru',name:'Русский'},{code:'zh',name:'中文'},{code:'ja',name:'日本語'},
+  {code:'ko',name:'한국어'},{code:'hi',name:'हिन्दी'},{code:'nl',name:'Nederlands'},
+  {code:'pl',name:'Polski'},{code:'id',name:'Indonesia'},{code:'vi',name:'Tiếng Việt'},
+  {code:'th',name:'ไทย'},{code:'uk',name:'Українська'},{code:'cs',name:'Čeština'},
+  {code:'el',name:'Ελληνικά'},{code:'sv',name:'Svenska'},{code:'da',name:'Dansk'},
+  {code:'no',name:'Norsk'},{code:'fi',name:'Suomi'},{code:'hu',name:'Magyar'},
+  {code:'ro',name:'Română'},{code:'sk',name:'Slovenčina'},{code:'bn',name:'বাংলা'},
+  {code:'iw',name:'עברית'}
+];
+const VOICE_LANG = {ar:'ar-SA',en:'en-US',fr:'fr-FR',es:'es-ES',de:'de-DE',it:'it-IT',pt:'pt-PT',tr:'tr-TR',ru:'ru-RU',zh:'zh-CN',ja:'ja-JP',ko:'ko-KR',hi:'hi-IN',nl:'nl-NL',pl:'pl-PL',id:'id-ID',vi:'vi-VN',th:'th-TH',uk:'uk-UA',cs:'cs-CZ',el:'el-GR',sv:'sv-SE',da:'da-DK',no:'nb-NO',fi:'fi-FI',hu:'hu-HU',ro:'ro-RO',sk:'sk-SK',bn:'bn-BD',iw:'he-IL'};
+
+const state = {
+  sourceLang: localStorage.getItem('src') || 'auto',
+  targetLang: localStorage.getItem('dst') || 'ar',
+  x: parseInt(localStorage.getItem('winX') || '-1'),
+  y: parseInt(localStorage.getItem('winY') || '-1'),
+  bx: parseInt(localStorage.getItem('bubbleX') || '-1'),
+  by: parseInt(localStorage.getItem('bubbleY') || '-1'),
+  bubbleMode: localStorage.getItem('bubbleMode') || 'translate',
+  mode: localStorage.getItem('winMode') || 'normal',
+  outputExpanded: false,
+  lastDetected: null,
+  lastOutput: '',
+  reqId: 0,
+  translateTimeout: null
+};
+
+const $ = id => document.getElementById(id);
+const win = $('float-window');
+const bubble = $('bubble');
+const winHeader = $('win-header');
+const langRow = $('lang-row');
+const input = $('input');
+const output = $('output');
+const outputWrap = $('output-wrap');
+const restorePill = $('restore-pill');
+
+let toastTimer;
+function showToast(msg, type, ms=2000) {
+  clearTimeout(toastTimer);
+  const t = $('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.className = type || '';
+  t.classList.add('show');
+  toastTimer = setTimeout(() => { t.classList.remove('show'); t.className = ''; }, ms);
+}
+
+/* ═══ دالة النسخ المضمونة ═══ */
+function fallbackCopy(text) {
+  const textArea = document.createElement("textarea");
+  textArea.value = text;
+  textArea.style.top = "0";
+  textArea.style.left = "0";
+  textArea.style.position = "fixed";
+  textArea.style.opacity = "0";
+  document.body.appendChild(textArea);
+  textArea.focus();
+  textArea.select();
+  try {
+    const successful = document.execCommand('copy');
+    if(successful) showToast('تم النسخ ✔', 'green');
+    else showToast('فشل النسخ', 'red');
+  } catch (err) {
+    showToast('فشل النسخ', 'red');
+  }
+  document.body.removeChild(textArea);
+}
+
+async function copyText(text) {
+  if (!text) return;
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('تم النسخ ✔', 'green');
+    } catch (err) {
+      fallbackCopy(text);
+    }
+  } else {
+    fallbackCopy(text);
+  }
+}
+
+/* ═══ إعدادات الفقاعة ═══ */
+const SIZES = { compact: 88, normal: 168, output: 290, outputBig: 430 };
+function applyWindowSize() {
+  const hasOutput = outputWrap.classList.contains('visible');
+  let h;
+  if (state.mode === 'compact') h = hasOutput ? SIZES.output - 20 : SIZES.compact;
+  else h = hasOutput ? (state.outputExpanded ? SIZES.outputBig : SIZES.output) : SIZES.normal;
+  h = Math.min(h, window.innerHeight * 0.88);
+  win.classList.add('animating-height');
+  win.style.height = h + 'px';
+  setTimeout(() => { win.classList.remove('animating-height'); applyPos(); }, 260);
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  localStorage.setItem('winMode', mode);
+  langRow.classList.toggle('hidden', mode === 'compact');
+  $('btn-toggle').textContent = mode === 'compact' ? '⤢' : '⤡';
+  applyWindowSize();
+}
+
+function applyPos() {
+  if (document.body.classList.contains('pip-active') || !win.classList.contains('show')) return;
+  const r = win.getBoundingClientRect();
+  if (state.x < 0 || state.y < 0) {
+    state.x = Math.max(8, (window.innerWidth - r.width) / 2);
+    state.y = Math.max(40, window.innerHeight * 0.08);
+  }
+  state.x = Math.max(8, Math.min(window.innerWidth - r.width - 8, state.x));
+  state.y = Math.max(8, Math.min(window.innerHeight - r.height - 8, state.y));
+  win.style.left = state.x + 'px';
+  win.style.top = state.y + 'px';
+  localStorage.setItem('winX', state.x);
+  localStorage.setItem('winY', state.y);
+}
+
+function positionBubble() {
+  const s = 58;
+  if (state.bx < 0 || state.by < 0) {
+    state.bx = window.innerWidth - s - 24;
+    state.by = window.innerHeight - s - 100;
+  }
+  state.bx = Math.max(8, Math.min(window.innerWidth - s - 8, state.bx));
+  state.by = Math.max(8, Math.min(window.innerHeight - s - 8, state.by));
+  bubble.style.left = state.bx + 'px';
+  bubble.style.top = state.by + 'px';
+}
+
+function applyBubbleStyle() {
+  bubble.classList.toggle('mode-copy', state.bubbleMode === 'copy');
+  $('bubble-text').textContent = state.bubbleMode === 'translate' ? 'ترجمة' : 'نسخ';
+}
+
+let bubbleFadeTimer;
+function scheduleBubbleFade() {
+  clearTimeout(bubbleFadeTimer);
+  bubble.classList.remove('faded');
+  bubbleFadeTimer = setTimeout(() => { bubble.classList.add('faded'); }, 3000);
+}
+
+/* ═══ السحب والإفلات للفقاعة ═══ */
+let bd = { active: false, moved: false, sx: 0, sy: 0, bx: 0, by: 0 };
+bubble.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  bd.active = true; bd.moved = false;
+  bd.sx = e.clientX; bd.sy = e.clientY;
+  bd.bx = state.bx; bd.by = state.by;
+  bubble.setPointerCapture(e.pointerId);
+  scheduleBubbleFade();
+});
+bubble.addEventListener('pointermove', e => {
+  if (!bd.active) return;
+  const dx = e.clientX - bd.sx, dy = e.clientY - bd.sy;
+  if (Math.abs(dx) > 6 || Math.abs(dy) > 6) bd.moved = true;
+  if (bd.moved) {
+    state.bx = bd.bx + dx;
+    state.by = bd.by + dy;
+    positionBubble();
+  }
+});
+bubble.addEventListener('pointerup', () => {
+  if (!bd.active) return;
+  bd.active = false;
+  if (!bd.moved) {
+    // نقرة = تبديل الوضع
+    state.bubbleMode = state.bubbleMode === 'translate' ? 'copy' : 'translate';
+    localStorage.setItem('bubbleMode', state.bubbleMode);
+    applyBubbleStyle();
+    showToast(state.bubbleMode === 'translate' ? '🌐 وضع الترجمة' : '📋 وضع النسخ', state.bubbleMode === 'translate' ? 'blue' : 'green');
+    if (navigator.vibrate) navigator.vibrate(15);
+    scheduleBubbleFade();
+  } else {
+    // إفلات
+    localStorage.setItem('bubbleX', state.bx);
+    localStorage.setItem('bubbleY', state.by);
+  }
+});
+
+/* ═══ النافذة (سحب وإغلاق) ═══ */
+let drag = { active: false, sx: 0, sy: 0, wx: 0, wy: 0 };
+winHeader.addEventListener('pointerdown', e => {
+  if (e.target.closest('button') || document.body.classList.contains('pip-active')) return;
+  e.preventDefault();
+  drag.active = true; drag.sx = e.clientX; drag.sy = e.clientY;
+  drag.wx = state.x; drag.wy = state.y;
+  winHeader.setPointerCapture(e.pointerId);
+});
+winHeader.addEventListener('pointermove', e => {
+  if (!drag.active) return;
+  state.x = drag.wx + (e.clientX - drag.sx);
+  state.y = drag.wy + (e.clientY - drag.sy);
+  const r = win.getBoundingClientRect();
+  state.x = Math.max(8, Math.min(window.innerWidth - r.width - 8, state.x));
+  state.y = Math.max(8, Math.min(window.innerHeight - r.height - 8, state.y));
+  win.style.left = state.x + 'px'; win.style.top = state.y + 'px';
+});
+winHeader.addEventListener('pointerup', () => {
+  if (!drag.active) return;
+  drag.active = false;
+  localStorage.setItem('winX', state.x);
+  localStorage.setItem('winY', state.y);
+});
+
+function showWindow() {
+  bubble.classList.add('hidden');
+  win.classList.add('show');
+  applyPos();
+  setTimeout(() => {
+    input.focus();
+    if (input.value.trim()) doTranslate();
+  }, 200);
+}
+
+function hideWindow() {
+  if (document.body.classList.contains('pip-active')) { if (pipWindow) pipWindow.close(); return; }
+  win.classList.remove('show');
+  bubble.classList.remove('hidden');
+  scheduleBubbleFade();
+  localStorage.setItem('winHidden', '1');
+}
+
+$('btn-close').addEventListener('click', hideWindow);
+restorePill.addEventListener('click', () => {
+  localStorage.removeItem('winHidden');
+  restorePill.classList.add('hidden');
+  bubble.classList.remove('hidden');
+  positionBubble();
+  scheduleBubbleFade();
+});
+
+/* ═══ الترجمة المتزامنة ═══ */
+function autoGrowInput() {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 100) + 'px';
+}
+
+function setOutputVisible(visible) {
+  if (visible) outputWrap.classList.add('visible');
+  else { outputWrap.classList.remove('visible'); output.textContent = ''; output.className = ''; }
+  applyWindowSize();
+}
+
+function langName(code) { return LANGUAGES.find(l => l.code === code)?.name || code; }
+function updateLangLabels() {
+  $('src-lang').textContent = langName(state.sourceLang).replace(' 🌐', '');
+  $('dst-lang').textContent = langName(state.targetLang);
+  localStorage.setItem('src', state.sourceLang);
+  localStorage.setItem('dst', state.targetLang);
+}
+
+async function translateText(text, from, to) {
+  try {
+    const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + from + '&tl=' + to + '&dt=t&q=' + encodeURIComponent(text);
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('Google');
+    const data = await r.json();
+    return { translated: data[0].map(s => s[0]).join(''), detected: data[2] || null };
+  } catch (e) {
+    if (from !== 'auto') {
+      const url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=' + from + '|' + to;
+      const r = await fetch(url);
+      const data = await r.json();
+      if (data.responseData?.translatedText)
+        return { translated: data.responseData.translatedText, detected: from };
+    }
+    throw new Error('فشلت الترجمة');
+  }
+}
+
+async function doTranslate() {
+  const text = input.value.trim();
+  if (!text) { setOutputVisible(false); return; }
+  const reqId = ++state.reqId;
+  setOutputVisible(true);
+  output.textContent = '…';
+  output.className = 'loading';
+  $('output-label').textContent = '⏳ يترجم…';
+  try {
+    const { translated, detected } = await translateText(text, state.sourceLang, state.targetLang);
+    if (reqId !== state.reqId) return;
+    state.lastDetected = detected; state.lastOutput = translated;
+    output.textContent = translated; output.className = '';
+    $('output-label').textContent = (state.sourceLang === 'auto' && detected)
+      ? 'الترجمة من ' + langName(detected).replace(' 🌐', '') : 'الترجمة';
+    setTimeout(() => {
+      if (state.lastOutput === translated && text === input.value.trim())
+        saveHistory((state.sourceLang === 'auto' && detected) ? detected : state.sourceLang, state.targetLang, text, translated);
+    }, 2000);
+  } catch (e) {
+    if (reqId !== state.reqId) return;
+    output.textContent = '⚠ ' + e.message;
+    output.className = 'error';
+    $('output-label').textContent = 'خطأ';
+  }
+}
+
+/* الحدث الأهم: الترجمة بمجرد التوقف عن الكتابة (200 ملي ثانية) */
+input.addEventListener('input', () => {
+  autoGrowInput();
+  if (!input.value.trim()) {
+    setOutputVisible(false);
+    return;
+  }
+  clearTimeout(state.translateTimeout);
+  state.translateTimeout = setTimeout(doTranslate, 200); // استجابة فورية
+});
+
+/* ═══ أوامر النافذة ═══ */
+$('btn-toggle').addEventListener('click', () => setMode(state.mode === 'compact' ? 'normal' : 'compact'));
+$('src-lang').addEventListener('click', () => openLangPicker(true));
+$('dst-lang').addEventListener('click', () => openLangPicker(false));
+$('btn-swap').addEventListener('click', () => {
+  const effSrc = state.sourceLang === 'auto' ? (state.lastDetected || 'en') : state.sourceLang;
+  if (effSrc === state.targetLang) { showToast('لا يمكن التبديل'); return; }
+  state.sourceLang = state.targetLang; state.targetLang = effSrc;
+  updateLangLabels();
+  if (input.value.trim()) doTranslate();
+});
+
+// أزرار النسخ
+$('btn-copy-input').addEventListener('click', () => copyText(input.value));
+$('btn-copy-output').addEventListener('click', () => {
+    const text = output.textContent;
+    if (!text || text === '…' || output.classList.contains('error')) { showToast('لا يوجد ترجمة'); return; }
+    copyText(text);
+});
+
+$('btn-paste').addEventListener('click', async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!text) { showToast('الحافظة فارغة'); return; }
+    input.value = text; autoGrowInput(); doTranslate();
+    showToast('تم اللصق ✔','green');
+  } catch { showToast('اسمح بالوصول للحافظة'); }
+});
+$('btn-clear').addEventListener('click', () => {
+  input.value = ''; autoGrowInput(); setOutputVisible(false); input.focus();
+});
+$('btn-expand-output').addEventListener('click', () => {
+  state.outputExpanded = !state.outputExpanded;
+  applyWindowSize();
+  $('btn-expand-output').textContent = state.outputExpanded ? '⤡' : '⤢';
+});
+$('btn-speak').addEventListener('click', () => {
+  const text = output.textContent;
+  if (!text || text === '…' || output.classList.contains('error')) { showToast('لا يوجد نص'); return; }
+  if (!('speechSynthesis' in window)) { showToast('لا يدعم النطق'); return; }
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = VOICE_LANG[state.targetLang] || 'en-US';
+  speechSynthesis.speak(u);
+  showToast('🔊 يقرأ…');
+});
+
+/* ═══ السجل ═══ */
+function loadHistory() { try { return JSON.parse(localStorage.getItem('history') || '[]'); } catch { return []; } }
+function saveHistory(src, dst, inp, out) {
+  if (!inp || !out || out.startsWith('⚠')) return;
+  const list = loadHistory().filter(x => !(x.inp === inp && x.out === out));
+  list.unshift({ src, dst, inp, out, ts: Date.now() });
+  localStorage.setItem('history', JSON.stringify(list.slice(0, 100)));
+}
+function esc(s) { return s.replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+function renderHistory() {
+  const list = loadHistory(), c = $('history-list');
+  if (!list.length) { c.innerHTML = '<div class="history-empty">لا يوجد سجل بعد</div>'; return; }
+  c.innerHTML = list.map((h, i) => '<div class="history-item" data-i="' + i + '">' +
+    '<div class="meta">' + langName(h.src).replace(' 🌐','') + ' → ' + langName(h.dst) + '</div>' +
+    '<div class="src">' + esc(h.inp) + '</div>' +
+    '<div class="dst">→ ' + esc(h.out) + '</div></div>').join('');
+  c.querySelectorAll('.history-item').forEach(el => {
+    el.addEventListener('click', () => copyText(list[parseInt(el.dataset.i)].out));
+  });
+}
+function clearHistory() {
+  if (!confirm('مسح كل السجل؟')) return;
+  localStorage.removeItem('history'); renderHistory(); showToast('تم مسح السجل');
+}
+function exportHistory() {
+  const list = loadHistory();
+  if (!list.length) { showToast('السجل فارغ'); return; }
+  let text = 'سجل الترجمات\n\n';
+  list.forEach(h => { text += langName(h.src).replace(' 🌐','') + ' → ' + langName(h.dst) + '\n  ' + h.inp + '\n→ ' + h.out + '\n\n'; });
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'translations_' + Date.now() + '.txt';
+  a.click(); URL.revokeObjectURL(a.href);
+  showToast('تم التصدير ✔','green');
+}
+
+function openModal(id) { $(id).classList.add('show'); }
+function closeModal(id) { $(id).classList.remove('show'); }
+function openLangPicker(isSource) {
+  const list = isSource ? LANGUAGES : LANGUAGES.filter(l => l.code !== 'auto');
+  const current = isSource ? state.sourceLang : state.targetLang;
+  $('lang-modal-title').textContent = isSource ? 'لغة الإدخال' : 'لغة الترجمة';
+  const c = $('lang-list');
+  c.innerHTML = list.map(l => '<div class="lang-item ' + (l.code === current ? 'active' : '') + '" data-code="' + l.code + '">' +
+    '<span class="check">' + (l.code === current ? '✓' : '') + '</span><span>' + l.name + '</span></div>').join('');
+  c.querySelectorAll('.lang-item').forEach(el => {
+    el.addEventListener('click', () => {
+      if (isSource) state.sourceLang = el.dataset.code; else state.targetLang = el.dataset.code;
+      updateLangLabels(); closeModal('lang-modal');
+      if (input.value.trim()) doTranslate();
+    });
+  });
+  openModal('lang-modal');
+}
+$('btn-history').addEventListener('click', () => { renderHistory(); openModal('history-modal'); });
+
+/* ═══ PiP ═══ */
+let pipWindow = null;
+async function togglePiP() {
+  if (pipWindow) { pipWindow.close(); return; }
+  if (!('documentPictureInPicture' in window)) { showToast('⚠ المتصفح لا يدعم PiP','red',4000); return; }
+  try {
+    const w = win.offsetWidth || 340; const h = win.offsetHeight || 200;
+    pipWindow = await window.documentPictureInPicture.requestWindow({ width: w, height: h });
+    [...document.styleSheets].forEach(sheet => {
+      try {
+        const css = [...sheet.cssRules].map(r => r.cssText).join('');
+        const style = pipWindow.document.createElement('style');
+        style.textContent = css; pipWindow.document.head.appendChild(style);
+      } catch (_) {
+        if (sheet.href) { const link = pipWindow.document.createElement('link'); link.rel='stylesheet'; link.href=sheet.href; pipWindow.document.head.appendChild(link); }
+      }
+    });
+    pipWindow.document.body.appendChild(win);
+    pipWindow.document.body.classList.add('pip-active');
+    const t = document.createElement('div'); t.id = 'toast'; pipWindow.document.body.appendChild(t);
+    document.body.classList.add('pip-active'); $('btn-pip')?.classList.add('active');
+    pipWindow.addEventListener('pagehide', () => {
+      document.body.appendChild(win);
+      document.body.classList.remove('pip-active');
+      $('btn-pip')?.classList.remove('active');
+      pipWindow = null; applyPos();
+    });
+    showToast('📌 فوق النوافذ الآن!','green');
+  } catch (e) { showToast('⚠ فشل فتح النافذة','red'); pipWindow = null; }
+}
+$('btn-pip').addEventListener('click', togglePiP);
+
+/* ═══ البدء ═══ */
+function init() {
+  updateLangLabels();
+  applyBubbleStyle();
+  positionBubble();
+  scheduleBubbleFade();
+  setMode('normal');
+  
+  if (localStorage.getItem('winHidden') === '1') {
+    bubble.classList.add('hidden');
+    restorePill.classList.remove('hidden');
+  }
+}
+init();
+</script>
+</body>
+</html>
